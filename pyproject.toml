@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "decoupled-pfn"
+dynamic = ["version"]
+description = "Dec-ICL and Tuned-ICL: pretrained in-context regressors with separate epistemic and aleatoric uncertainty"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+authors = [
+    { name = "Richard Bergna" },
+    { name = "Stefan Depeweg" },
+    { name = "José Miguel Hernández-Lobato" },
+]
+keywords = ["uncertainty", "epistemic", "aleatoric", "prior-data fitted networks", "tabular", "in-context learning"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    # The models are fine-tuned TabICL v2 networks and use TabICL's modules directly.
+    # Tested with tabicl 2.0.3, 2.1.1, 2.2.0 and 2.2.1 (identical outputs).
+    "tabicl>=2.0.3,<2.3",
+    "torch>=2.2",
+    "numpy",
+    "scipy",
+    "scikit-learn>=1.3",
+    "huggingface-hub",
+]
+
+[project.optional-dependencies]
+examples = ["matplotlib>=3.7"]
+dev = ["pytest", "matplotlib>=3.7"]
+
+[project.urls]
+Paper = "https://arxiv.org/abs/2605.06413"
+
+[tool.setuptools.dynamic]
+version = { attr = "decoupled_pfn.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["decoupled_pfn*"]
+
+[tool.setuptools.package-data]
+decoupled_pfn = ["weights/*.pt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::UserWarning", "ignore::DeprecationWarning"]
