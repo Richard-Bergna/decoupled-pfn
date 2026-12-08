@@ -24,13 +24,13 @@ one total uncertainty that mixes the two.
 ## Install
 
 ```bash
-pip install git+https://github.com/RichardBergna/decoupled-pfn.git
+pip install git+https://github.com/Richard-Bergna/decoupled-pfn.git
 ```
 
 or, to run the examples and tests:
 
 ```bash
-git clone https://github.com/RichardBergna/decoupled-pfn.git
+git clone https://github.com/Richard-Bergna/decoupled-pfn.git
 cd decoupled-pfn
 pip install -e ".[examples]"
 ```
