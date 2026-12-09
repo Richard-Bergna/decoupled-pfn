@@ -112,7 +112,8 @@ def test_context_normalisation_is_pointwise(data):
 def test_target_units(cls, data):
     """Targets are standardised internally, so predictions follow an affine change of units."""
     X, y, Xq = data
-    a, b = cls(device="cpu").fit(X, y).predict_uncertainty(Xq), cls(device="cpu").fit(X, 50.0 * y - 7.0).predict_uncertainty(Xq)
+    a = _fitted(cls, data).predict_uncertainty(Xq)
+    b = cls(device="cpu").fit(X, 50.0 * y - 7.0).predict_uncertainty(Xq)
     np.testing.assert_allclose(b.mean, 50.0 * a.mean - 7.0, rtol=1e-4, atol=1e-3)
     np.testing.assert_allclose(b.total_var, 2500.0 * a.total_var, rtol=1e-3)
 
@@ -178,6 +179,10 @@ def test_wrong_weight_file_is_rejected(dec, tmp_path):
         load_model("dec-icl", "cpu", checkpoint_path=tmp_path / "missing.pt", cache=False)
     with pytest.raises(BaseCheckpointUnavailable, match="not found"):
         load_model("dec-icl", "cpu", base_checkpoint_path=tmp_path / "missing.ckpt", cache=False)
+    other = tmp_path / "other.ckpt"  # any file but the published TabICL checkpoint is refused unread
+    other.write_bytes(b"not the TabICL checkpoint")
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        load_model("dec-icl", "cpu", base_checkpoint_path=other, cache=False)
 
 
 def test_fast_mean_matches_transition_matrix(dec):
@@ -221,7 +226,7 @@ def test_regression_toys():
     assert not np.any((gap > -1.2) & (gap < 0.2)) and np.abs(gap).max() <= 4
 
 
-def test_active_learning_pools_are_the_papers():
+def test_active_learning_pools_are_pinned():
     s1, s2 = toy.synth1(), toy.synth2()
     assert s1.X_pool.shape == (1000, 1) and s1.X_test.shape == (300, 1)
     assert s2.X_pool.shape == (1200, 1) and s2.X_test.shape == (400, 1)
@@ -244,3 +249,75 @@ def test_objectives():
         assert objective.f(X).shape == (2000,) and objective.observe(X, rng).shape == (2000,)
         assert objective.f(X).min() >= objective.f_opt - 1e-3  # f_opt is the global minimum
         assert (objective.noise_std(X) >= 0.05 - 1e-12).all()
+
+
+# --------------------------------------------------------------------------- the paper's protocol (examples/)
+def _example(filename):
+    """Import a script of examples/ as a module."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    folder = Path(__file__).resolve().parents[1] / "examples"
+    sys.path.insert(0, str(folder))  # the scripts import each other by name
+    try:
+        spec = importlib.util.spec_from_file_location(Path(filename).stem, folder / filename)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(folder))
+    return module
+
+
+def test_paper_split_is_pinned():
+    datasets = _example("paper_datasets.py")
+    X, y = np.arange(40.0).reshape(20, 2), np.arange(20.0)
+    X_pool, y_pool, X_test, y_test = datasets.pool_test_split(X, y, pool_size=8, test_size=5)
+    # pinned: numpy.random.default_rng(42).permutation(20); pool = the first 8 rows of it, test = the next 5
+    order = [15, 9, 14, 7, 12, 10, 6, 19, 3, 0, 16, 5, 11, 18, 2, 4, 17, 1, 13, 8]
+    np.testing.assert_array_equal(np.random.default_rng(42).permutation(20), order)
+    np.testing.assert_array_equal(y_pool, order[:8])
+    np.testing.assert_array_equal(y_test, order[8:13])
+    np.testing.assert_array_equal(X_pool, X[order[:8]])
+    assert X_pool.dtype == y_pool.dtype == X_test.dtype == y_test.dtype == np.float32
+    # a table smaller than pool + test: the test set keeps its size
+    small = datasets.pool_test_split(X, y, pool_size=18, test_size=5)
+    assert len(small[1]) == 15 and len(small[3]) == 5
+    assert set(datasets.DATASETS) == set(datasets.CHECK_VALUES) == {"california", "kin8nm", "taxi", "airlines", "year"}
+
+
+def test_paper_active_learning_loop(dec):
+    paper = _example("05_paper_active_learning.py")
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(90, 3))
+    y = X[:, 0] + 0.1 * rng.normal(size=90)
+    pool, test = (X[:60], y[:60]), (X[60:], y[60:])
+    model = DecICL(device="cpu")
+
+    rows = paper.active_learning(model, *pool, *test, "random", n_initial=20, n_queries=3, seed=5, n_targets=10)
+    assert [row["labels"] for row in rows] == [20, 21, 22, 23] and rows[-1]["next"] == ""
+    assert all(np.isfinite([row["rmse"], row["mae"], row["gaussian_nll"]]).all() for row in rows)
+    # With the random acquisition, everything that is selected is a function of the seed alone:
+    labelled = np.random.default_rng(5).choice(60, size=20, replace=False).tolist()  # the warm start
+    generator = np.random.default_rng(5)
+    generator.choice(30, 10, replace=False)  # the loop draws the EPIG targets first, for every acquisition
+    for row in rows[:-1]:
+        expected = int(generator.choice(np.setdiff1d(np.arange(60), labelled)))
+        assert row["next"] == expected
+        labelled.append(expected)
+
+    warm_start = set(np.random.default_rng(5).choice(60, size=20, replace=False).tolist())
+    for acquisition in ("epistemic", "total", "bald", "epig"):
+        rows = paper.active_learning(model, *pool, *test, acquisition, n_initial=20, n_queries=2, seed=5, n_targets=10)
+        chosen = [row["next"] for row in rows[:-1]]
+        assert len(set(chosen)) == 2 and not set(chosen) & warm_start
+    # the same first step for every acquisition: same warm start, same model
+    first = paper.active_learning(model, *pool, *test, "total", n_initial=20, n_queries=0, seed=5)
+    assert first[0]["rmse"] == pytest.approx(rows[0]["rmse"], rel=1e-9)
+
+    p = model.fit(*pool).predict_uncertainty(test[0])
+    from scipy.stats import norm
+
+    np.testing.assert_allclose(
+        paper.gaussian_nll(test[1], p.mean, p.total_var), -norm.logpdf(test[1], p.mean, p.total_std).mean(), rtol=1e-10
+    )

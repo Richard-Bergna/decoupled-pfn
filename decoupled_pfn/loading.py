@@ -4,9 +4,10 @@ The released weight files are *deltas* on top of the public TabICL v2 regression
 checkpoint. Fine-tuning only touched the last two ICL transformer blocks and the
 new heads, so a release file stores just those tensors (about 20 MB instead of
 about 120 MB); every other weight is taken from the TabICL checkpoint, which is
-downloaded from the Hugging Face Hub on first use. The assembled model is
-bit-identical to the training checkpoint, and a fingerprint of the reused
-backbone weights is verified at load time.
+downloaded from the Hugging Face Hub on first use. That file is checked against
+its SHA-256 before it is read, a fingerprint of the reused backbone weights is
+verified after assembly, and the assembled model is bit-identical to the
+training checkpoint.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from .models import DecoupledICLModel, TabICL, TunedICLModel
 BASE_REPO_ID = "jingang/TabICL"
 BASE_FILENAME = "tabicl-regressor-v2-20260212.ckpt"
 BASE_REVISION = "4dcd344ece2c00be9e831fdd35bed57b5ad83e19"
+BASE_SHA256 = "0db9cb538f114e79026bf08f45f41ad8dd7ad2de2aaca9a5ca8cd3bd9748ae7a"  # of the file, 114,324,594 bytes
 
 DELTA_FORMAT = "decoupled-pfn/delta-v1"
 WEIGHTS_DIR = Path(__file__).resolve().parent / "weights"
@@ -57,6 +59,14 @@ def _fingerprint(state_dict: dict, keys) -> str:
     return digest.hexdigest()
 
 
+def _file_sha256(path: Union[str, Path]) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 class BaseCheckpointUnavailable(RuntimeError):
     """The TabICL base checkpoint could not be found locally or downloaded."""
 
@@ -76,6 +86,13 @@ def _load_base_checkpoint(path: Union[None, str, Path]) -> dict:
             ) from err
     elif not Path(path).is_file():
         raise BaseCheckpointUnavailable(f"TabICL base checkpoint not found: {path}")
+    # Integrity before deserialisation: only the exact published file is ever unpickled.
+    if _file_sha256(path) != BASE_SHA256:
+        raise RuntimeError(
+            f"{path} is not the TabICL checkpoint these weights were fine-tuned from "
+            f"({BASE_REPO_ID}/{BASE_FILENAME} @ {BASE_REVISION[:8]}): its SHA-256 differs from "
+            f"{BASE_SHA256[:16]}... Refusing to read it."
+        )
     return torch.load(path, map_location="cpu", weights_only=True)
 
 

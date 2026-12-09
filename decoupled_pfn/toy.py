@@ -3,8 +3,9 @@
 Regression sets return the noiseless function and the noise level alongside the
 data, so the predicted epistemic / aleatoric split can be checked against truth.
 The active-learning pools (``synth1``, ``synth2``) and the optimisation
-objectives (``noisy_sine``, ``two_basin``, ``branin_noisy``) are the synthetic
-benchmarks of the paper.
+objectives (``noisy_sine``, ``two_basin``, ``branin_noisy``) are diagnostic
+problems from our research code. They are not among the benchmarks reported in
+the paper, which evaluates on real datasets and on standard test functions.
 """
 from __future__ import annotations
 

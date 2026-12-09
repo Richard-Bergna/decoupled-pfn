@@ -7,17 +7,19 @@ confidence bound. Dec-ICL can build it from the epistemic uncertainty alone
 (latent mean - beta * epistemic std), which does not react to observation noise;
 a single-head model such as Tuned-ICL only has the total uncertainty.
 
-The loop is the candidate-set protocol of the paper: a fixed grid of candidates,
-a random initial design, then one evaluation per step at the not-yet-evaluated
-candidate with the lowest acquisition value. Evaluated candidates are removed,
-so the grid has to be dense: a coarse one runs out of candidates near the
-minimum. Simple regret is f(incumbent) - min f, where the incumbent is the
-evaluated point with the lowest (noisy) observation.
+The loop is the candidate-set procedure of the paper's appendix (Thompson-sampling
+and LCB ablations; its main results use a gradient-based LogEI acquisition, which
+is not part of this release): a fixed grid of candidates, a random initial
+design, then one evaluation per step at the not-yet-evaluated candidate with the
+lowest acquisition value. Evaluated candidates are removed, so the grid has to
+be dense: a coarse one runs out of candidates near the minimum. Simple regret is
+f(incumbent) - min f, where the incumbent is the evaluated point with the lowest
+(noisy) observation. The objective is a toy problem, not a benchmark of the paper.
 
     python examples/03_bayesian_optimisation.py
 
-About 8 minutes on one CPU core. The paper uses 3200 candidates and 100 steps
-(--candidates 3200 --steps 100).
+About 8 minutes on one CPU core. Our own runs of this toy used 3200 candidates
+and 100 steps (--candidates 3200 --steps 100).
 """
 from __future__ import annotations
 
@@ -90,12 +92,13 @@ def main() -> None:
         ("random search", random_search, P.MUTED),
     ]
 
-    picked, regret = {}, {}
+    picked, regret, noisy_share = {}, {}, {}
     for name, acquisition, _ in methods:
         start = time.time()
         runs = [minimise(objective, candidates, acquisition, args.initial, args.steps, seed) for seed in range(args.seeds)]
         picked[name] = np.concatenate([X[args.initial :, 0] for X, _, _ in runs])  # evaluations chosen by the strategy
         regret[name] = np.stack([r for _, _, r in runs])
+        noisy_share[name] = [np.mean((X[args.initial :, 0] >= NOISY[0]) & (X[args.initial :, 0] <= NOISY[1])) for X, _, _ in runs]
         print(f"{name}: {args.seeds} runs in {time.time() - start:.0f} s", flush=True)
 
     print(f"\n{args.seeds} seeds, {args.initial} initial points + {args.steps} steps, {args.candidates} candidates")
@@ -104,6 +107,9 @@ def main() -> None:
         noisy = np.mean((picked[name] >= NOISY[0]) & (picked[name] <= NOISY[1]))
         final = regret[name][:, -1]
         print(f"{name:26s}{noisy:32.0%} {final.mean():22.3f}{np.sum(final < 0.05):23d} / {len(final)}")
+    print("\nevaluations in the noisy region, run by run:")
+    for name, _, _ in methods:
+        print(f"{name:26s}" + "".join(f"{share:6.0%}" for share in noisy_share[name]))
 
     P.use_style()
     x = np.linspace(lo, hi, 600)

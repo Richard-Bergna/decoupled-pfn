@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Active learning with Dec-ICL: the loop of the paper on its Synth-1 pool.
+"""Active learning with Dec-ICL on a 1-D toy pool.
 
-The pool has a quiet centre and noisy edges (noise std 0.08 vs 0.63), and the
-initial labelled set leaves the middle of the input range empty. At every step
-the model is conditioned on the labelled set, each unlabelled pool point gets a
-score, and the point with the highest score is labelled. Acquisitions
-(--acquisitions):
+The pool (toy.synth1, a diagnostic problem from our research code, not one of
+the paper's datasets) has a quiet centre and noisy edges (noise std 0.08 vs
+0.63), and the initial labelled set leaves the middle of the input range empty.
+At every step the model is conditioned on the labelled set, each unlabelled pool
+point gets a score, and the point with the highest score is labelled.
+Acquisitions (--acquisitions):
 
     epistemic     Dec-ICL epistemic variance
     tuned-total   Tuned-ICL total variance (single-head baseline)
@@ -20,6 +21,9 @@ The test RMSE is measured against the noiseless function after every label.
 
 About 11 minutes on one CPU core for the three default acquisitions. bald and
 epig need the full predictive distributions and are best run on a GPU.
+
+This is a toy illustration. The protocol of the paper, on its real datasets, is
+in 05_paper_active_learning.py.
 """
 from __future__ import annotations
 
@@ -95,10 +99,14 @@ def main() -> None:
         print(f"{label}: {args.seeds} runs in {time.time() - start:.0f} s", flush=True)
 
     print(f"\n{args.seeds} seeds, {args.initial} initial labels + {args.queries} queries, pool of {len(pool.X_pool)}")
-    print(f"{'':22s}{'queries at the noisy edges':>28s}{'RMSE at the start':>19s}{'RMSE at the end':>17s}")
+    marks = sorted({0, *(round(args.queries * k / 4) for k in (1, 2, 3, 4))})
+    header = "test RMSE after " + " / ".join(str(m) for m in marks) + " queries"
+    print(f"{'':22s}{header:<{max(len(header), 7 * len(marks)) + 3}s}{'queries at the noisy edges':>28s}")
     for label, _ in strategies:
         noisy = np.mean(np.abs(picked[label]) > 2.2)  # the noise std is 0.63 there, 0.08 in the centre
-        print(f"{label:22s}{noisy:27.0%} {curves[label][:, 0].mean():19.3f}{curves[label][:, -1].mean():17.3f}")
+        mean = "  ".join(f"{curves[label][:, m].mean():.3f}" for m in marks)
+        print(f"{label:22s}{mean:<{max(len(header), 7 * len(marks)) + 3}s}{noisy:28.0%}")
+    print(f"share of the pool at the noisy edges: {np.mean(np.abs(pool.X_pool[:, 0]) > 2.2):.0%}")
 
     P.use_style()
     x = np.linspace(-4.0, 4.0, 600)

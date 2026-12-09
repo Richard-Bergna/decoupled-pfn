@@ -35,11 +35,56 @@ cd decoupled-pfn
 pip install -e ".[examples]"
 ```
 
-Python ≥ 3.10 and PyTorch ≥ 2.2. The weights of both models are in this repository
+Python ≥ 3.10 and PyTorch ≥ 2.6. The weights of both models are in this repository
 (44 MB). On first use, the TabICL v2 checkpoint they were fine-tuned from (110 MB) is
 downloaded once from the Hugging Face Hub; see [Weights](#weights).
 
 ## Quick start
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from decoupled_pfn import DecICL
+from decoupled_pfn.toy import gap_regression
+
+toy = gap_regression()                       # 1-D data: a hole in the middle, noise that grows to the right
+x = np.linspace(-5.5, 5.5, 300)
+
+model = DecICL().fit(toy.X, toy.y)           # no training: the data become the model's context
+p = model.predict_uncertainty(x[:, None])    # forward passes only
+
+fig, (top, bottom) = plt.subplots(2, sharex=True, figsize=(8, 5))
+top.scatter(toy.X[:, 0], toy.y, s=6, color="gray", label="training data")
+top.plot(x, p.mean, color="black", label="prediction")
+top.fill_between(x, p.mean - 2 * p.total_std, p.mean + 2 * p.total_std, color="#00b894", alpha=0.3, label="± 2 total std")
+bottom.plot(x, p.epistemic_std, color="#257de0", label="epistemic std: what the model does not know")
+bottom.plot(x, p.aleatoric_std, color="#f47230", label="aleatoric std: the noise in the data")
+top.legend()
+bottom.legend(loc="upper center")
+bottom.set_xlabel("x")
+plt.show()
+```
+
+![The figure produced by the code above](figures/quickstart.png)
+
+This is the figure the code produces, in a few seconds on a CPU. The epistemic
+uncertainty is high in the hole and outside the data. The aleatoric uncertainty follows
+the noise level, which grows to the right.
+
+![Animation: the same problem while the training points arrive](figures/quickstart.gif)
+
+*The same problem while the training points arrive, and then with 30 more points in the
+hole. Each frame is a new `fit` and prediction on the points shown. The epistemic
+uncertainty falls wherever data arrive; the aleatoric uncertainty settles on the true
+noise level where there are data.
+([scripts/make_animation.py](scripts/make_animation.py))*
+
+**New here? Start with the notebook [examples/tutorial.ipynb](examples/tutorial.ipynb).**
+It goes through the same steps slowly, shows what changes when data are added, and why
+the split matters when you choose where to measure next. It is stored with its outputs,
+so you can read it on GitHub without running anything.
+
+On your own data, `X` is an `(n, d)` array of numerical features and `y` an `(n,)` array:
 
 ```python
 from sklearn.datasets import load_diabetes
@@ -69,7 +114,7 @@ features without missing values.
 ```python
 p = model.predict_uncertainty(X_test, full=True)
 
-p.log_density(y_test)        # log predictive density of each target (negative mean = NLL)
+p.log_density(y_test)        # log density of each target under the binned predictive distribution
 p.quantile([0.05, 0.95])     # predictive quantiles, shape (n_test, 2)
 p.mutual_information         # BALD score I(y; f) in nats
 p.y_probs, p.f_probs         # bar distributions over y and over the noiseless f, on p.bin_edges
@@ -78,10 +123,13 @@ p.embedding                  # query representations (used by the EPIG proxy)
 
 ## Examples
 
-Each script prints its numbers and writes one figure to `figures/`. The figures and
-numbers below are the output of the scripts with their default arguments, on a CPU:
-a few seconds for the first two, about ten minutes each for the last two on a single
-core (much less on a GPU).
+Examples 1 to 4 use toy problems with known ground truth, each built to show one thing.
+They are illustrations, not experiments of the paper; for those, see
+[Evaluation protocol of the paper](#evaluation-protocol-of-the-paper). Each script
+prints its numbers and writes one figure to `figures/`. The figures and numbers below are the
+output of the scripts with their default arguments, on a CPU: under half a minute each
+for the first two, about ten minutes each for the last two on a single core (much less
+on a GPU).
 
 ### 1. Epistemic and aleatoric uncertainty
 
@@ -141,9 +189,9 @@ acquisition = lower_confidence_bound(p.latent_mean, p.epistemic_var, beta=2.0)
 x_next = X_candidates[acquisition.argmin()]
 ```
 
-The script runs the candidate-set loop of the paper (here 1600 grid candidates, 10
-random initial evaluations, 30 steps, 5 runs) with this acquisition, with the
-total-uncertainty bound of Tuned-ICL, and with random search:
+The script runs a candidate-set loop (1600 grid candidates, 10 random initial
+evaluations, 30 steps, 5 runs) with this acquisition, with the total-uncertainty bound
+of Tuned-ICL, and with random search:
 
 | strategy | evaluations in the noisy region | final regret (mean) | runs ending at the minimum |
 |---|---|---|---|
@@ -163,10 +211,11 @@ problem are an illustration, not a benchmark.
 
 `python examples/04_active_learning.py`
 
-![Active learning on the paper's Synth-1 pool](figures/active_learning.png)
+![Active learning on a 1-D toy pool](figures/active_learning.png)
 
-The active-learning loop of the paper on its Synth-1 pool: 1000 unlabelled points with
-a quiet centre and noisy edges, and 16 initial labels that leave the middle of the
+Pool-based active learning on a 1-D toy pool (`toy.synth1`, a diagnostic problem from
+our research code, not one of the paper's datasets): 1000 unlabelled points
+with a quiet centre and noisy edges, and 16 initial labels that leave the middle of the
 input range empty. At each step the model is conditioned on the labelled set and the
 pool point with the highest score is labelled:
 
@@ -238,8 +287,8 @@ out["pi_f"], out["sigma2"], out["p_y"]      # (1, n_query, 999), (1, n_query), (
 `DecICL` and `TunedICL` apply the preprocessing of the paper's evaluation code, so that
 results obtained with them are comparable with ours:
 
-- features are z-scored with the mean and standard deviation of the context and query
-  points taken together (`x_norm="transductive"`, the default);
+- features are z-scored with the mean and standard deviation of the context and all
+  query points of one call taken together (`x_norm="transductive"`, the default);
 - targets are standardised with the mean and standard deviation of the context;
 - query points are processed 128 at a time (`chunk_size`);
 - `mean` is the mean of the predictive distribution, `epistemic_var` the variance of the
@@ -247,31 +296,105 @@ results obtained with them are comparable with ours:
 - on a GPU, TabICL's embedding stages run in mixed precision, as in our runs
   (`use_amp=False` turns it off).
 
-On a CPU, the outputs agree with our research code to a relative difference below 1e-6.
+On a CPU, the outputs agree with our research code to a relative difference below 1e-6
+for float64 inputs, and to about 1e-5 for float32 inputs (round-off in the feature
+scaling, which the research code does in float32).
 
-**Active learning** (the loop is in [examples/04_active_learning.py](examples/04_active_learning.py)).
-At every step the model is conditioned on the labelled set, with the targets
-standardised by that set's mean and standard deviation. Every unlabelled pool point is
-scored, the one with the highest score is labelled, and the test RMSE of the predictive
-mean is recorded.
+### Active learning
 
-| acquisition | score, with `p = model.predict_uncertainty(X_pool)` |
+Section 5.3 and Appendix G of the paper.
+[examples/05_paper_active_learning.py](examples/05_paper_active_learning.py) runs the
+protocol; its defaults are the settings of the paper:
+
+```bash
+python examples/05_paper_active_learning.py --dataset kin8nm --acquisition epistemic --seed 0 --out run.csv
+```
+
+One run is one dataset, acquisition and seed. It conditions the model 1025 times and
+scores the pool 1024 times, which takes about a minute per step on a single CPU core, so
+use a GPU. For a quick look on a CPU, add
+`--initial 64 --queries 10 --pool-size 500 --test-size 500`.
+
+- **Pool and test set.** 5000 and 3000 points per dataset, the same for all seeds and
+  methods (see the datasets below).
+- **Initial labels.** 1024 pool points,
+  `numpy.random.default_rng(seed).choice(5000, size=1024, replace=False)`, the same for
+  all methods.
+- **Loop.** 1024 acquisitions, one point at a time. At every step the model is
+  conditioned on the labelled set, with the targets standardised by that set's mean and
+  standard deviation. Every unlabelled pool point is scored and the one with the highest
+  score is labelled.
+- **Metrics**, on the test set after every step: the RMSE and MAE of `p.mean`, and the
+  Gaussian negative log-likelihood
+  `0.5 * np.mean(np.log(2 * np.pi * p.total_var) + (y - p.mean) ** 2 / p.total_var)`.
+  `p.log_density` is a different quantity, the density of the binned predictive
+  distribution.
+- **Seeds.** 0 to 19. The paper's tables give the mean and standard deviation
+  (`numpy.std`) of the final values over 20 seeds for Kin8nm, Airlines and
+  YearPredictionMSD, 19 for NYC Taxi (all but seed 5) and 16 for California Housing
+  (seeds 0 to 11, 14, 17, 18 and 19).
+
+| `--acquisition` | score, with `p = model.predict_uncertainty(X_pool)` |
 |---|---|
-| epistemic | `p.epistemic_var` |
-| total | `p.total_var` (Dec-ICL or Tuned-ICL) |
-| BALD | `p.mutual_information`, needs `full=True` |
-| EPIG | `epig_proxy(p, p_targets)`, needs `full=True`; the targets are a random subset of the test inputs |
-| random | a uniformly random pool point |
+| `epistemic` | `p.epistemic_var` |
+| `total` | `p.total_var` (Dec-ICL, or Tuned-ICL with `--model tuned-icl`) |
+| `bald` | `p.mutual_information`, needs `full=True` |
+| `epig` | `epig_proxy(p, p_targets)`, needs `full=True`; the targets are 2028 of the 3000 test inputs |
+| `random` | a uniformly random pool point |
 
-In our runs on real datasets, the pool and the test set are the first 5000 and the next
-3000 rows of one random permutation of the data (`numpy.random.default_rng(42).permutation(n)`).
-A run starts from 1024 labels drawn uniformly from the pool with `default_rng(seed)` and
-acquires 1024 more. Features go to the model as numbers, without any scaling of our
-own; categorical columns (Airlines) are label-encoded.
+The loop has its own generator, `rng = numpy.random.default_rng(seed)`. Its first draw
+is the EPIG target set, `rng.choice(3000, 2028, replace=False)`, made for every
+acquisition; the random acquisition then uses `rng.choice(remaining)`, with `remaining`
+the sorted indices of the unlabelled pool points.
 
-**Bayesian optimisation** (the loop is in [examples/03_bayesian_optimisation.py](examples/03_bayesian_optimisation.py)).
-The search runs over a fixed candidate set: a grid in one dimension, scrambled Sobol
-points otherwise. After 10 random initial evaluations, each of 100 steps evaluates the
+**How the script was checked.** In the results stored by our paper runs, the initial
+labels and EPIG targets of all 475 runs, and the complete acquisition sequences of the
+95 random runs, are the ones this script produces. With a model in the loop it selects
+the same points as our research code, step for step (all five acquisitions, on a reduced
+problem, on a CPU). Our runs were made on a GPU with mixed precision; on a CPU the
+results differ from them in about the fourth significant digit. For Kin8nm, seed 0,
+`epistemic`: the script on a CPU starts at a test RMSE of 0.0871 and a Gaussian NLL of
+-1.083, our GPU run at 0.0871 and -1.082, and the first four acquisitions are the same
+pool points (2044, 2569, 1593, 4963). Differences of that size can change a later
+acquisition, so compare means over seeds rather than single trajectories. Our run ended
+at an RMSE of 0.0784; the mean over the 20 seeds is the 0.0796 of the paper.
+
+**Datasets.** [examples/paper_datasets.py](examples/paper_datasets.py) downloads and
+processes the five tables as in our runs. Run on today's sources, it reproduces our pool
+and test sets exactly, and `python examples/paper_datasets.py` prints check values to
+compare with.
+
+| dataset | source | processed table | target |
+|---|---|---|---|
+| California Housing | `sklearn.datasets.fetch_california_housing()` | 20,640 × 8 | median house value |
+| Kin8nm | OpenML data id 189 | 8,192 × 8 | `y` |
+| NYC Taxi | TLC trip records, `yellow_tripdata_2023-01.parquet` | 50,000 × 7 | trip duration in minutes |
+| Airlines | OpenML data id 45047 (`Airlines_DepDelay_1M`, version 6) | 1,000,000 × 5 | `DepDelay`, as stored on OpenML |
+| YearPredictionMSD | OpenML data id 44027 (`year`, version 1) | 515,345 × 90 | release year |
+
+- The pool is rows `order[:5000]` and the test set rows `order[5000:8000]` of
+  `order = numpy.random.default_rng(42).permutation(n)`, where `n` is the number of rows
+  of the processed table. Features and targets are cast to float32. (Checked with
+  NumPy 1.26. If a NumPy version ever orders the rows differently, the check values
+  will say so.)
+- NYC Taxi is the only table we filter: trips of 1 to 120 minutes and at most 100 miles,
+  with a positive distance, fare and passenger count. The features are trip distance,
+  passenger count, pick-up and drop-off zone, pick-up hour, day of the week and fare.
+  50,000 trips are sampled with `random_state=42`.
+- The other tables are used as they come. Nothing is scaled before the model's own
+  preprocessing (above).
+
+### Bayesian optimisation
+
+The BO and HPO results in the main text of the paper use a log-expected-improvement
+acquisition that is optimised with gradients (Appendix C.3 of the paper). **That
+optimiser is not part of this release.**
+
+What is here is the candidate-set loop of Appendix C.2, which the paper uses for its
+Thompson-sampling and confidence-bound ablations; it is in
+[examples/03_bayesian_optimisation.py](examples/03_bayesian_optimisation.py). The
+search runs over a fixed candidate set: a grid in one dimension, scrambled Sobol points
+otherwise. After 10 random initial evaluations, each of 100 steps evaluates the
 not-yet-evaluated candidate with the lowest acquisition value, for example
 `lower_confidence_bound(p.latent_mean, p.epistemic_var, beta=2)`. Regret is measured at
 the evaluated point with the lowest observed value.
@@ -283,8 +406,9 @@ that fine-tuning changed: the last two ICL transformer blocks and the new output
 All other weights are those of the public TabICL v2 regression checkpoint
 (`tabicl-regressor-v2-20260212.ckpt` in the Hugging Face repository `jingang/TabICL`,
 pinned to one revision), which is downloaded to the Hugging Face cache on first use.
-The loader checks a SHA-256 fingerprint of the reused weights, and the assembled
-networks are bit-identical to our training checkpoints
+The loader checks the SHA-256 of that file before reading it and a fingerprint of the
+reused weights afterwards, and the assembled networks are bit-identical to our training
+checkpoints
 ([scripts/make_release_weights.py](scripts/make_release_weights.py) builds the files
 and checks this).
 
@@ -309,7 +433,9 @@ models of the paper are not part of this release.
   context mean.
 - With the default `x_norm="transductive"`, predictions depend slightly on which query
   points are passed together. Use `x_norm="context"` for point-wise predictions.
-- The examples use toy problems. For the experiments of the paper, see the paper.
+- Examples 1 to 4 use toy problems. Of the paper's experiments, this release covers the
+  active-learning protocol. The Bayesian-optimisation and HPO experiments, the training
+  code and the TabPFN-based models are not part of it.
 
 ## Tests
 
