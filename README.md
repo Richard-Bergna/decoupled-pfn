@@ -67,6 +67,34 @@ plt.show()
 
 ![Output of the code above](figures/quickstart.png)
 
+## Example: epistemic vs aleatoric uncertainty
+
+The same toy data, with Dec-ICL next to the Tuned-ICL baseline:
+
+![Dec-ICL separates epistemic from aleatoric uncertainty; Tuned-ICL reports one total](figures/uncertainty_decomposition.png)
+
+Dec-ICL's epistemic uncertainty is high where there is no data, and its aleatoric
+uncertainty follows the true noise. Tuned-ICL has one total uncertainty that mixes the
+two.
+
+```python
+import numpy as np
+from decoupled_pfn import DecICL, TunedICL
+from decoupled_pfn.toy import gap_regression
+
+toy = gap_regression()
+x = np.linspace(-5.5, 5.5, 331)[:, None]
+
+dec = DecICL().fit(toy.X, toy.y).predict_uncertainty(x)
+tuned = TunedICL().fit(toy.X, toy.y).predict_uncertainty(x)
+
+dec.epistemic_std, dec.aleatoric_std    # Dec-ICL: two separate uncertainties (bottom left)
+tuned.total_std                         # Tuned-ICL: one total uncertainty (bottom right)
+```
+
+The full plotting code is in
+[examples/01_uncertainty_decomposition.py](examples/01_uncertainty_decomposition.py).
+
 ## More
 
 - [Tutorial notebook](examples/tutorial.ipynb): start here.
