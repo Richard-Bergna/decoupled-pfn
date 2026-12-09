@@ -294,7 +294,11 @@ def test_paper_active_learning_loop(dec):
     pool, test = (X[:60], y[:60]), (X[60:], y[60:])
     model = DecICL(device="cpu")
 
-    rows = paper.active_learning(model, *pool, *test, "random", n_initial=20, n_queries=3, seed=5, n_targets=10)
+    seen = []  # on_step gets every row as soon as its step is complete
+    rows = paper.active_learning(
+        model, *pool, *test, "random", n_initial=20, n_queries=3, seed=5, n_targets=10, on_step=lambda row: seen.append(dict(row))
+    )
+    assert seen == rows
     assert [row["labels"] for row in rows] == [20, 21, 22, 23] and rows[-1]["next"] == ""
     assert all(np.isfinite([row["rmse"], row["mae"], row["gaussian_nll"]]).all() for row in rows)
     # With the random acquisition, everything that is selected is a function of the seed alone:

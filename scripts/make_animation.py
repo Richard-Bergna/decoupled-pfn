@@ -98,6 +98,8 @@ def main() -> None:
     toy = gap_regression()
     x = np.linspace(-5.5, 5.5, 300)
     model = DecICL(device=args.device)
+    for folder in (Path(args.out).parent, *([Path(args.frames_dir)] if args.frames_dir else [])):
+        folder.mkdir(parents=True, exist_ok=True)
     frames, seconds = [], []
     for X, y, caption, duration in stages(toy, args.seed):
         frames.append(draw(model, X, y, toy, x, caption, args.dpi))

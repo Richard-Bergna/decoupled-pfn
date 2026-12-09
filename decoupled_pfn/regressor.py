@@ -221,8 +221,8 @@ class DecICL(_ICLRegressor):
         statistics, as in the paper) or ``"context"`` (context statistics only, so
         a prediction does not depend on which other query points are passed).
     chunk_size : query points per forward pass (128 in the paper). A memory knob:
-        with ``full=True`` each query point needs about 4 MB for the noise
-        transition matrix.
+        with ``full=True`` each query point needs a 4 MB noise transition matrix,
+        and a chunk of 128 points about 2 GB of working memory.
     use_amp : mixed precision in TabICL's embedding stages. ``None`` = on for CUDA.
     checkpoint_path, base_checkpoint_path : optional local weight files, see
         :func:`decoupled_pfn.load_model`.

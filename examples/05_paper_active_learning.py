@@ -16,12 +16,15 @@ and epig need the full predictive distributions (several GB of memory per step).
 
 With --out, one CSV row is written per step: the number of labels, the test RMSE,
 MAE and Gaussian NLL at that point, and the pool index of the point labelled next.
+The rows are written as the run goes, so a run that is stopped keeps its results.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import time
+from contextlib import ExitStack
+from pathlib import Path
 
 import numpy as np
 
@@ -48,8 +51,13 @@ def gaussian_nll(y, mean, var, eps=1e-8):
     return float(0.5 * np.mean(np.log(2 * np.pi * var) + (y - mean) ** 2 / var))
 
 
-def active_learning(model, X_pool, y_pool, X_test, y_test, acquisition, n_initial, n_queries, seed, n_targets=2028, log_every=0):
-    """One run. Returns one dict per step (0 .. n_queries) with the test metrics and the next label."""
+def active_learning(
+    model, X_pool, y_pool, X_test, y_test, acquisition, n_initial, n_queries, seed, n_targets=2028, log_every=0, on_step=None
+):
+    """One run. Returns one dict per step (0 .. n_queries) with the test metrics and the next label.
+
+    ``on_step(row)``, if given, is called with each of these dicts as soon as its step is complete.
+    """
     labelled = np.random.default_rng(seed).choice(len(y_pool), size=n_initial, replace=False).tolist()
     rng = np.random.default_rng(seed)  # the loop's own generator, started from the same seed
     if len(X_test) <= n_targets:
@@ -75,14 +83,18 @@ def active_learning(model, X_pool, y_pool, X_test, y_test, acquisition, n_initia
             print(f"  {row['labels']:5d} labels   RMSE {row['rmse']:.4f}   NLL {row['gaussian_nll']:.4f}", flush=True)
 
         remaining = np.setdiff1d(np.arange(len(y_pool)), labelled)  # sorted indices of the unlabelled points
-        if step == n_queries or len(remaining) == 0:
+        last = step == n_queries or len(remaining) == 0
+        if not last:
+            if acquisition == "random":
+                chosen = int(rng.choice(remaining))
+            else:
+                chosen = int(remaining[int(np.argmax(SCORES[acquisition](model, X_pool[remaining], targets)))])
+            row["next"] = chosen
+            labelled.append(chosen)
+        if on_step is not None:
+            on_step(row)
+        if last:
             break
-        if acquisition == "random":
-            chosen = int(rng.choice(remaining))
-        else:
-            chosen = int(remaining[int(np.argmax(SCORES[acquisition](model, X_pool[remaining], targets)))])
-        row["next"] = chosen
-        labelled.append(chosen)
     return rows
 
 
@@ -107,35 +119,46 @@ def main() -> None:
 
     X, y = DATASETS[args.dataset](data_home=args.data_home)
     X_pool, y_pool, X_test, y_test = pool_test_split(X, y, args.pool_size, args.test_size)
+    if not 2 <= args.initial <= len(y_pool):
+        parser.error(f"--initial must be between 2 and the pool size ({len(y_pool)}), got {args.initial}")
     print(
         f"{args.dataset}: pool {X_pool.shape}, test {X_test.shape} | {args.model}, {args.acquisition}, seed {args.seed} | "
         f"{args.initial} initial labels + {args.queries} acquisitions"
     )
 
     start = time.time()
-    rows = active_learning(
-        MODELS[args.model](device=args.device),
-        X_pool,
-        y_pool,
-        X_test,
-        y_test,
-        args.acquisition,
-        args.initial,
-        args.queries,
-        args.seed,
-        n_targets=args.epig_targets,
-        log_every=args.log_every,
-    )
+    with ExitStack() as stack:
+        save = None
+        if args.out:  # one row per finished step, on disk at once: a run that is stopped keeps its results
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            handle = stack.enter_context(open(args.out, "w", newline=""))
+            writer = csv.DictWriter(handle, fieldnames=["step", "labels", "rmse", "mae", "gaussian_nll", "next"])
+            writer.writeheader()
+
+            def save(row):
+                writer.writerow(row)
+                handle.flush()
+
+        rows = active_learning(
+            MODELS[args.model](device=args.device),
+            X_pool,
+            y_pool,
+            X_test,
+            y_test,
+            args.acquisition,
+            args.initial,
+            args.queries,
+            args.seed,
+            n_targets=args.epig_targets,
+            log_every=args.log_every,
+            on_step=save,
+        )
     final = rows[-1]
     print(
         f"final, {final['labels']} labels: RMSE {final['rmse']:.4f}, MAE {final['mae']:.4f}, "
         f"Gaussian NLL {final['gaussian_nll']:.4f}  ({time.time() - start:.0f} s)"
     )
     if args.out:
-        with open(args.out, "w", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-            writer.writeheader()
-            writer.writerows(rows)
         print(f"saved {args.out}")
 
 

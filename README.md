@@ -41,6 +41,9 @@ downloaded once from the Hugging Face Hub; see [Weights](#weights).
 
 ## Quick start
 
+The model needs no plotting library; the plot below needs matplotlib
+(`pip install matplotlib`).
+
 ```python
 import numpy as np
 import matplotlib.pyplot as plt
@@ -271,8 +274,9 @@ Fields of `Prediction`, all NumPy arrays in the units of `y`:
 | `log_density(y)`, `quantile(q)` | `full=True` | `full=True` | log predictive density, quantiles |
 
 For Dec-ICL, `total_var = epistemic_var + aleatoric_var`. `full=True` builds a
-999 × 999 noise transition matrix per query point (about 4 MB each, 128 points at a
-time), so it is slower and is best run on a GPU; the default path does not need it.
+999 × 999 noise transition matrix per query point (about 4 MB each). A chunk of 128
+points needs about 2 GB of working memory, so lower `chunk_size` if memory is short. It
+is slower and is best run on a GPU; the default path does not need it.
 
 The raw networks take standardised inputs, with context rows first:
 
@@ -312,7 +316,8 @@ python examples/05_paper_active_learning.py --dataset kin8nm --acquisition epist
 
 One run is one dataset, acquisition and seed. It conditions the model 1025 times and
 scores the pool 1024 times, which takes about a minute per step on a single CPU core, so
-use a GPU. For a quick look on a CPU, add
+use a GPU. The CSV gets one row per step as the run goes, so a run that is stopped keeps
+its results. For a quick look on a CPU, add
 `--initial 64 --queries 10 --pool-size 500 --test-size 500`.
 
 - **Pool and test set.** 5000 and 3000 points per dataset, the same for all seeds and
@@ -390,14 +395,16 @@ The BO and HPO results in the main text of the paper use a log-expected-improvem
 acquisition that is optimised with gradients (Appendix C.3 of the paper). **That
 optimiser is not part of this release.**
 
-What is here is the candidate-set loop of Appendix C.2, which the paper uses for its
-Thompson-sampling and confidence-bound ablations; it is in
+What is here is a one-dimensional version of the candidate-set loop of Appendix C.2,
+which the paper uses for its Thompson-sampling and confidence-bound ablations:
 [examples/03_bayesian_optimisation.py](examples/03_bayesian_optimisation.py). The
-search runs over a fixed candidate set: a grid in one dimension, scrambled Sobol points
-otherwise. After 10 random initial evaluations, each of 100 steps evaluates the
-not-yet-evaluated candidate with the lowest acquisition value, for example
-`lower_confidence_bound(p.latent_mean, p.epistemic_var, beta=2)`. Regret is measured at
-the evaluated point with the lowest observed value.
+search runs over a fixed grid of candidates. After 10 random initial evaluations, each
+step evaluates the not-yet-evaluated candidate with the lowest acquisition value, for
+example `lower_confidence_bound(p.latent_mean, p.epistemic_var, beta=2)`. Regret is
+measured at the evaluated point with the lowest observed value. The script runs 30 steps
+on a toy objective by default (`--steps 100` gives the length of the paper's runs).
+Candidate sets for more than one dimension (scrambled Sobol points in our runs) and the
+Thompson-sampling score are not included.
 
 ## Weights
 
@@ -431,8 +438,10 @@ models of the paper are not part of this release.
   first.
 - Targets are modelled on 999 bins spanning ±8 context standard deviations around the
   context mean.
-- With the default `x_norm="transductive"`, predictions depend slightly on which query
-  points are passed together. Use `x_norm="context"` for point-wise predictions.
+- With the default `x_norm="transductive"`, predictions depend on which query points
+  are passed together: slightly for queries that resemble the data, noticeably if the
+  batch contains a far-away point, because one extreme row changes the feature scaling
+  for all. Use `x_norm="context"` for point-wise predictions.
 - Examples 1 to 4 use toy problems. Of the paper's experiments, this release covers the
   active-learning protocol. The Bayesian-optimisation and HPO experiments, the training
   code and the TabPFN-based models are not part of it.
